@@ -519,6 +519,27 @@
       border-radius: 8px; margin-left: 4px;
     }
 
+    /* ── MOVING ───────────────────────────────────────────── */
+    :root { --move: #ff9500; --move-bg: rgba(255,149,0,0.10); }
+    .tab-btn[data-t="moving"].on { color: var(--move); }
+    .mv-accent { color: var(--move); }
+    .btn-orange { background: var(--move); color: white; }
+    .mv-check.on { background: var(--move); border-color: var(--move); }
+    button.mv-pill { border: none; cursor: pointer; font-family: inherit; }
+    .mv-note { font-size: 13px; color: var(--sub); line-height: 1.45; margin: -6px 0 10px; }
+    .mv-date-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+    .mv-date-row:last-of-type { border-bottom: none; }
+    .mv-date-row.past { opacity: 0.45; }
+    .mv-date { font-size: 12px; font-weight: 700; color: var(--move); min-width: 82px; text-transform: uppercase; letter-spacing: 0.2px; }
+    .mv-date-info { flex: 1; min-width: 0; }
+    .mv-date-ttl { font-size: 14px; font-weight: 500; }
+    .mv-date-sub { font-size: 12px; color: var(--sub); margin-top: 2px; }
+    .mv-date-row:hover .x-btn { opacity: 1; }
+    @media (max-width: 768px) {
+      .mv-date { min-width: 64px; font-size: 11px; }
+      .x-btn { opacity: 1; }
+    }
+
     /* ── UTIL ─────────────────────────────────────────────── */
     .flex-b { display: flex; justify-content: space-between; align-items: center; }
     .mt8  { margin-top: 8px; }
@@ -558,6 +579,7 @@
     <button class="tab-btn on" data-t="becca">Becca</button>
     <button class="tab-btn"    data-t="geoff">Geoff</button>
     <button class="tab-btn"    data-t="shared">Shared</button>
+    <button class="tab-btn"    data-t="moving">Moving</button>
   </nav>
   <div id="clock"></div>
 </header>
@@ -567,6 +589,7 @@
   <div id="pane-becca"  class="pane on"></div>
   <div id="pane-geoff"  class="pane"></div>
   <div id="pane-shared" class="pane"></div>
+  <div id="pane-moving" class="pane"></div>
 </main>
 
 <script>
@@ -1461,6 +1484,336 @@ function saveMeal() {
 }
 
 // ═══════════════════════════════════════════════
+//  MOVING
+//  Data lives at shared/moving, so the shared rules cover it.
+//  The plan itself is kept only in the database, never in this
+//  file (the repo is public): load it once with "Paste plan".
+// ═══════════════════════════════════════════════
+function normMoving(m) {
+  m = (m && typeof m === 'object' && !Array.isArray(m)) ? m : {};
+  m.dates    = ensureArr(m.dates).filter(Boolean);
+  m.open     = ensureArr(m.open).filter(Boolean);
+  m.sections = ensureArr(m.sections).filter(Boolean)
+                 .map(s => Object.assign(s, { items: ensureArr(s.items).filter(Boolean) }));
+  return m;
+}
+const MV_WHO  = ['both','becca','geoff'];
+const mvWhoLbl = w => w==='becca' ? 'Becca' : w==='geoff' ? 'Geoff' : 'Both';
+const mv = () => S.data.shared.moving;
+function saveMoving() { fbSet('shared/moving', mv()); renderMoving(); }
+function mvSection(sid) { return mv().sections.find(s => s.id===sid); }
+function mvDays(ds) {
+  const a = new Date(today()+'T12:00:00'), b = new Date(ds+'T12:00:00');
+  return Math.round((b - a) / 86400000);
+}
+function mvFmtDate(ds) {
+  return new Date(ds+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
+}
+
+function renderMoving() {
+  const pane = document.getElementById('pane-moving');
+  if (!pane || !S.data.shared) return;
+  const m = mv();
+  const hasPlan = m.sections.length || m.dates.length || m.open.length;
+
+  const head = `
+    <div class="shared-hdr">
+      <div class="shared-ttl"><span class="mv-accent">${esc(m.title || 'Moving Plan')}</span> 📦</div>
+      <div class="dateline">${m.subtitle ? esc(m.subtitle) : fmtDate()}</div>
+    </div>`;
+
+  if (!hasPlan) {
+    pane.innerHTML = head + `
+      <div class="card" style="margin-bottom:16px">
+        <div class="empty">
+          <div class="empty-icon">📦</div>
+          No moving plan yet
+          <div style="font-size:13px;color:var(--sub);margin:8px auto 14px;max-width:420px;line-height:1.5">
+            Paste a saved plan to load its dates and checklists, or add your own sections below.
+          </div>
+          <button class="btn btn-orange" data-act="mv-paste">Paste plan</button>
+        </div>
+      </div>
+      ${mvAddSectionCard()}`;
+    bindMoving();
+    return;
+  }
+
+  // overall progress across every checklist section
+  const all   = m.sections.flatMap(s => s.items);
+  const done  = all.filter(i => i.done).length;
+  const total = all.length;
+  const pct   = total ? Math.round(done/total*100) : 0;
+  const nextDate = m.dates.filter(d => mvDays(d.date) >= 0).sort((a,b)=>a.date.localeCompare(b.date))[0];
+  const status = pct===100 ? 'All packed up 🎉'
+               : nextDate ? `Next: ${esc(nextDate.text)} · ${mvCountdown(nextDate.date)}`
+               : `${total-done} left to do`;
+  const fillA = pct===100 ? '#34c759' : '#ff9500';
+  const fillB = pct===100 ? '#30d158' : '#ffcc00';
+  const breakdown = m.sections.map(s => {
+    const t = s.items.length, d = s.items.filter(i=>i.done).length;
+    const w = t ? Math.round(d/t*100) : 0;
+    return `<div class="bd-item" title="${esc(s.title)}">
+      <div class="bd-bar"><div class="bd-fill" style="width:${w}%;background:var(--move)"></div></div>
+      <span>${esc(s.title.length>22 ? s.title.slice(0,21)+'…' : s.title)} ${d}/${t}</span>
+    </div>`;
+  }).join('');
+  const progHTML = `
+    <div class="card progress-card">
+      <div class="progress-top">
+        <div>
+          <div class="progress-label">Moving Progress</div>
+          <div class="progress-status">${status}</div>
+        </div>
+        <div class="progress-pct" style="color:${pct===100?'#30d158':'var(--move)'}">${pct}%</div>
+      </div>
+      <div class="big-bar">
+        <div class="big-fill" style="width:${pct}%;--fill-a:${fillA};--fill-b:${fillB}"></div>
+      </div>
+      <div class="breakdown">${breakdown}</div>
+    </div>`;
+
+  const dates = [...m.dates].sort((a,b)=>a.date.localeCompare(b.date));
+  const datesHTML = dates.length === 0
+    ? `<div class="empty"><div class="empty-icon">📅</div>No dates yet</div>`
+    : dates.map(d => {
+        const n = mvDays(d.date);
+        return `
+        <div class="mv-date-row ${n<0?'past':''}">
+          <div class="mv-date">${mvFmtDate(d.date)}</div>
+          <div class="mv-date-info">
+            <div class="mv-date-ttl">${esc(d.text)}</div>
+            ${d.status ? `<div class="mv-date-sub">${esc(d.status)}</div>` : ''}
+          </div>
+          <span class="badge">${mvCountdown(d.date)}</span>
+          <button class="x-btn" data-act="mv-date-del" data-id="${d.id}">✕</button>
+        </div>`;
+      }).join('');
+
+  const openHTML = m.open.length === 0
+    ? `<div class="empty"><div class="empty-icon">✅</div>Nothing open</div>`
+    : m.open.map(o => `
+      <div class="todo-row">
+        <button class="td-check mv-check ${o.done?'on':''}" data-act="mv-open-toggle" data-id="${o.id}"></button>
+        <div style="flex:1;min-width:0">
+          <div class="td-txt ${o.done?'done':''}">${esc(o.text)}</div>
+          ${o.waitsOn ? `<div class="mv-date-sub">Waits on: ${esc(o.waitsOn)}</div>` : ''}
+        </div>
+        <button class="x-btn" data-act="mv-open-del" data-id="${o.id}">✕</button>
+      </div>`).join('');
+
+  const sectionsHTML = m.sections.map(s => {
+    const d = s.items.filter(i=>i.done).length;
+    const rows = s.items.length === 0
+      ? `<div class="empty">No items yet</div>`
+      : s.items.map(i => `
+        <div class="chore-row">
+          <button class="c-check mv-check ${i.done?'on':''}" data-act="mv-item-toggle" data-sid="${s.id}" data-id="${i.id}"></button>
+          <span class="c-txt ${i.done?'done':''}">${esc(i.text)}</span>
+          <button class="assignee-pill pill-${MV_WHO.includes(i.who)?i.who:'both'} mv-pill" title="Tap to change who"
+            data-act="mv-item-who" data-sid="${s.id}" data-id="${i.id}">${mvWhoLbl(i.who)}</button>
+          <button class="x-btn" data-act="mv-item-del" data-sid="${s.id}" data-id="${i.id}">✕</button>
+        </div>`).join('');
+    return `
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-hdr">
+          <span class="card-ttl">${esc(s.title)}</span>
+          <div style="display:flex;gap:6px;align-items:center">
+            <span class="badge">${d}/${s.items.length}</span>
+            <button class="btn btn-ghost btn-sm" data-act="mv-sec-del" data-sid="${s.id}">Remove</button>
+          </div>
+        </div>
+        ${s.note ? `<div class="mv-note">${esc(s.note)}</div>` : ''}
+        ${rows}
+        <div class="irow mt8">
+          <input class="ifield mv-item-inp" id="mv-inp-${s.id}" data-sid="${s.id}" placeholder="Add item..." />
+          <button class="btn btn-orange btn-sm" data-act="mv-item-add" data-sid="${s.id}">+</button>
+        </div>
+      </div>`;
+  }).join('');
+
+  pane.innerHTML = head + progHTML + `
+    <div class="g2">
+      <div class="card">
+        <div class="card-hdr"><span class="card-ttl">📅 Key Dates</span></div>
+        ${datesHTML}
+        <div class="irow mt8">
+          <input type="date" class="ifield" id="mv-date-d" style="flex:0 0 auto" />
+          <input class="ifield" id="mv-date-t" placeholder="What happens..." />
+          <button class="btn btn-orange btn-sm" data-act="mv-date-add">+</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-hdr">
+          <span class="card-ttl">⏳ Still Open</span>
+          <button class="btn btn-ghost btn-sm" data-act="mv-open-clear">Clear done</button>
+        </div>
+        ${openHTML}
+        <div class="irow mt8">
+          <input class="ifield" id="mv-open-t" placeholder="Open question..." />
+          <input class="ifield" id="mv-open-w" placeholder="Waits on..." style="flex:0 1 140px" />
+          <button class="btn btn-orange btn-sm" data-act="mv-open-add">+</button>
+        </div>
+      </div>
+    </div>
+    ${sectionsHTML}
+    ${mvAddSectionCard()}`;
+  bindMoving();
+}
+
+function mvCountdown(ds) {
+  const n = mvDays(ds);
+  return n===0 ? 'Today' : n===1 ? 'Tomorrow' : n>0 ? `in ${n} days` : 'Done';
+}
+
+function mvAddSectionCard() {
+  return `
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-hdr"><span class="card-ttl">➕ Add a Checklist Section</span></div>
+      <div class="irow" style="margin-bottom:0">
+        <input class="ifield" id="mv-sec-inp" placeholder="Section name, like Packing..." />
+        <button class="btn btn-orange btn-sm" data-act="mv-sec-add">Add</button>
+      </div>
+    </div>`;
+}
+
+function bindMoving() {
+  // keydown on freshly-created inputs — safe to re-attach each render
+  const pane = document.getElementById('pane-moving');
+  pane.querySelectorAll('.mv-item-inp').forEach(inp =>
+    inp.addEventListener('keydown', e => { if (e.key==='Enter') mvAddItem(inp.dataset.sid); }));
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('keydown', e => { if (e.key==='Enter') fn(); }); };
+  on('mv-sec-inp', mvAddSection);
+  on('mv-date-t',  mvAddDate);
+  on('mv-open-t',  mvAddOpen);
+  on('mv-open-w',  mvAddOpen);
+  // pane click delegation lives in setupGlobalListeners — do NOT add it here
+}
+
+function mvAddSection() {
+  const inp = document.getElementById('mv-sec-inp');
+  const title = inp.value.trim();
+  if (!title) return;
+  mv().sections.push({ id: uid(), title, items: [] });
+  saveMoving();
+}
+function mvDelSection(sid) {
+  const s = mvSection(sid);
+  if (!s || !confirm(`Remove "${s.title}" and its ${s.items.length} items?`)) return;
+  mv().sections = mv().sections.filter(x => x.id!==sid);
+  saveMoving();
+}
+function mvAddItem(sid) {
+  const inp = document.getElementById(`mv-inp-${sid}`);
+  const s = mvSection(sid);
+  if (!inp || !s) return;
+  const text = inp.value.trim();
+  if (!text) return;
+  s.items.push({ id: uid(), text, who: 'both', done: false });
+  saveMoving();
+}
+function mvToggleItem(sid, id) {
+  const i = mvSection(sid)?.items.find(x => x.id===id);
+  if (i) { i.done = !i.done; saveMoving(); }
+}
+function mvCycleWho(sid, id) {
+  const i = mvSection(sid)?.items.find(x => x.id===id);
+  if (!i) return;
+  i.who = MV_WHO[(MV_WHO.indexOf(i.who)+1) % MV_WHO.length];
+  saveMoving();
+}
+function mvDelItem(sid, id) {
+  const s = mvSection(sid);
+  if (!s) return;
+  s.items = s.items.filter(x => x.id!==id);
+  saveMoving();
+}
+function mvAddDate() {
+  const date = document.getElementById('mv-date-d').value;
+  const text = document.getElementById('mv-date-t').value.trim();
+  if (!date || !text) return;
+  mv().dates.push({ id: uid(), date, text, status: '' });
+  saveMoving();
+}
+function mvDelDate(id) {
+  mv().dates = mv().dates.filter(d => d.id!==id);
+  saveMoving();
+}
+function mvAddOpen() {
+  const text    = document.getElementById('mv-open-t').value.trim();
+  const waitsOn = document.getElementById('mv-open-w').value.trim();
+  if (!text) return;
+  mv().open.push({ id: uid(), text, waitsOn, done: false });
+  saveMoving();
+}
+function mvToggleOpen(id) {
+  const o = mv().open.find(x => x.id===id);
+  if (o) { o.done = !o.done; saveMoving(); }
+}
+function mvDelOpen(id) {
+  mv().open = mv().open.filter(x => x.id!==id);
+  saveMoving();
+}
+function mvClearOpen() {
+  mv().open = mv().open.filter(x => !x.done);
+  saveMoving();
+}
+
+// Paste a plan saved as JSON: { title, subtitle, dates:[{date,text,status}],
+//   sections:[{title, note, items:[text or {text,who}]}], open:[{text,waitsOn}] }
+function showMovingPaste() {
+  const old = document.getElementById('mv-modal');
+  if (old) old.remove();
+  const m = document.createElement('div');
+  m.id = 'mv-modal'; m.className = 'overlay';
+  m.innerHTML = `
+    <div class="modal">
+      <h2>Paste Moving Plan</h2>
+      <p>Paste the plan file's text. It saves to your database, not to the website's code.</p>
+      <textarea id="mv-paste-inp" class="ifield" rows="8" style="width:100%;resize:vertical;font-size:12px"></textarea>
+      <div id="mv-paste-err" style="color:var(--urgent);font-size:12px;margin-top:6px"></div>
+      <div class="modal-row">
+        <button id="mv-paste-cancel" class="btn btn-ghost">Cancel</button>
+        <button id="mv-paste-save" class="btn btn-orange">Load Plan</button>
+      </div>
+    </div>`;
+  document.body.appendChild(m);
+  document.getElementById('mv-paste-cancel').addEventListener('click', () => m.remove());
+  m.addEventListener('click', e => { if (e.target===m) m.remove(); });
+  document.getElementById('mv-paste-save').addEventListener('click', () => {
+    const err = document.getElementById('mv-paste-err');
+    let p;
+    try { p = JSON.parse(document.getElementById('mv-paste-inp').value); }
+    catch { err.textContent = "That text isn't a plan file. Paste the whole file, including the first { and last }."; return; }
+    if (!p || typeof p !== 'object' || !Array.isArray(p.sections)) {
+      err.textContent = 'This plan has no checklist sections.'; return;
+    }
+    const str = v => (typeof v === 'string' ? v : '').trim();
+    const plan = {
+      title:    str(p.title),
+      subtitle: str(p.subtitle),
+      dates: (Array.isArray(p.dates) ? p.dates : [])
+        .filter(d => d && /^\d{4}-\d{2}-\d{2}$/.test(d.date) && str(d.text))
+        .map(d => ({ id: uid(), date: d.date, text: str(d.text), status: str(d.status) })),
+      sections: p.sections.filter(s => s && str(s.title)).map(s => ({
+        id: uid(), title: str(s.title), note: str(s.note),
+        items: (Array.isArray(s.items) ? s.items : [])
+          .map(i => typeof i === 'string' ? { text: i } : (i || {}))
+          .filter(i => str(i.text))
+          .map(i => ({ id: uid(), text: str(i.text), who: MV_WHO.includes(i.who) ? i.who : 'both', done: false }))
+      })),
+      open: (Array.isArray(p.open) ? p.open : [])
+        .filter(o => o && str(o.text))
+        .map(o => ({ id: uid(), text: str(o.text), waitsOn: str(o.waitsOn), done: false }))
+    };
+    S.data.shared.moving = normMoving(plan);
+    m.remove();
+    saveMoving();
+  });
+  setTimeout(() => document.getElementById('mv-paste-inp')?.focus(), 100);
+}
+
+// ═══════════════════════════════════════════════
 //  INIT
 // ═══════════════════════════════════════════════
 async function loadAll() {
@@ -1488,12 +1841,14 @@ async function loadAll() {
   sh.groceries = ensureArr(sh.groceries);
   sh.chores    = ensureArr(sh.chores);
   sh.todos     = ensureArr(sh.todos);
+  sh.moving    = normMoving(sh.moving);
   if (!sh.mealPlan) sh.mealPlan =
     Object.fromEntries(DAYS.map(d=>[d,{breakfast:'',lunch:'',dinner:''}]));
 
   try { renderPerson('becca'); } catch(e) { console.error('render becca', e); }
   try { renderPerson('geoff'); } catch(e) { console.error('render geoff', e); }
   try { renderShared();        } catch(e) { console.error('render shared', e); }
+  try { renderMoving();        } catch(e) { console.error('render moving', e); }
   startClock();
 }
 
@@ -1578,6 +1933,26 @@ function setupGlobalListeners() {
     if (act==='meal-edit')    openMealModal(el.dataset.day, el.dataset.meal);
   });
 
+  // ── moving pane click delegation (ONE listener, never re-added) ─────────
+  document.getElementById('pane-moving').addEventListener('click', e => {
+    const el  = e.target.closest('[data-act]');
+    if (!el) return;
+    const act = el.dataset.act, id = el.dataset.id, sid = el.dataset.sid;
+    if (act==='mv-paste')       showMovingPaste();
+    if (act==='mv-sec-add')     mvAddSection();
+    if (act==='mv-sec-del')     mvDelSection(sid);
+    if (act==='mv-item-add')    mvAddItem(sid);
+    if (act==='mv-item-toggle') mvToggleItem(sid, id);
+    if (act==='mv-item-who')    mvCycleWho(sid, id);
+    if (act==='mv-item-del')    mvDelItem(sid, id);
+    if (act==='mv-date-add')    mvAddDate();
+    if (act==='mv-date-del')    mvDelDate(id);
+    if (act==='mv-open-add')    mvAddOpen();
+    if (act==='mv-open-toggle') mvToggleOpen(id);
+    if (act==='mv-open-del')    mvDelOpen(id);
+    if (act==='mv-open-clear')  mvClearOpen();
+  });
+
   // ── auto-refresh every 45s ───────────────────
   setInterval(async () => {
     const [b, g, sh] = await Promise.all([fbGet('becca'), fbGet('geoff'), fbGet('shared')]);
@@ -1596,6 +1971,7 @@ function setupGlobalListeners() {
       sh.groceries = ensureArr(sh.groceries);
       sh.chores    = ensureArr(sh.chores);
       sh.todos     = ensureArr(sh.todos);
+      sh.moving    = normMoving(sh.moving);
       if (!sh.mealPlan) sh.mealPlan =
         Object.fromEntries(DAYS.map(d=>[d,{breakfast:'',lunch:'',dinner:''}]));
       S.data.shared = sh;
@@ -1603,6 +1979,7 @@ function setupGlobalListeners() {
     try { renderPerson('becca'); } catch{}
     try { renderPerson('geoff'); } catch{}
     try { renderShared();        } catch{}
+    try { renderMoving();        } catch{}
   }, 45000);
 }
 
@@ -1615,6 +1992,7 @@ async function init() {
     try { renderPerson('becca'); } catch{}
     try { renderPerson('geoff'); } catch{}
     try { renderShared();        } catch{}
+    try { renderMoving();        } catch{}
     startClock();
   } finally {
     document.getElementById('loading').classList.add('gone');
