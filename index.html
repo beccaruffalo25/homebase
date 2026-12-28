@@ -1486,8 +1486,8 @@ function saveMeal() {
 // ═══════════════════════════════════════════════
 //  MOVING
 //  Data lives at shared/moving, so the shared rules cover it.
-//  The plan itself is kept only in the database, never in this
-//  file (the repo is public): load it once with "Paste plan".
+//  The starting plan (MOVING_SEED) loads into the database the first
+//  time the tab opens with nothing saved; after that the database rules.
 // ═══════════════════════════════════════════════
 function normMoving(m) {
   m = (m && typeof m === 'object' && !Array.isArray(m)) ? m : {};
@@ -1759,6 +1759,185 @@ function mvClearOpen() {
   saveMoving();
 }
 
+function mvBuildPlan(p) {
+  const str = v => (typeof v === 'string' ? v : '').trim();
+  return {
+    title:    str(p.title),
+    subtitle: str(p.subtitle),
+    dates: (Array.isArray(p.dates) ? p.dates : [])
+      .filter(d => d && /^\d{4}-\d{2}-\d{2}$/.test(d.date) && str(d.text))
+      .map(d => ({ id: uid(), date: d.date, text: str(d.text), status: str(d.status) })),
+    sections: p.sections.filter(s => s && str(s.title)).map(s => ({
+      id: uid(), title: str(s.title), note: str(s.note),
+      items: (Array.isArray(s.items) ? s.items : [])
+        .map(i => typeof i === 'string' ? { text: i } : (i || {}))
+        .filter(i => str(i.text))
+        .map(i => ({ id: uid(), text: str(i.text), who: MV_WHO.includes(i.who) ? i.who : 'both', done: false }))
+    })),
+    open: (Array.isArray(p.open) ? p.open : [])
+      .filter(o => o && str(o.text))
+      .map(o => ({ id: uid(), text: str(o.text), waitsOn: str(o.waitsOn), done: false }))
+  };
+}
+
+// Loads the built-in plan once, the first time the tab finds no plan saved
+function mvSeedIfEmpty(fromDb) {
+  const m = S.data.shared.moving;
+  if (!fromDb || m.seeded || m.sections.length || m.dates.length || m.open.length) return;
+  S.data.shared.moving = normMoving(Object.assign(mvBuildPlan(MOVING_SEED), { seeded: true }));
+  fbSet('shared/moving', S.data.shared.moving);
+}
+
+const MOVING_SEED = {
+  "title": "Moving Plan",
+  "subtitle": "Addison to AMLI South Shore · keys Jan 8, move out Feb 12",
+  "dates": [
+    {
+      "date": "2027-01-08",
+      "text": "AMLI lease starts and keys are available",
+      "status": "Set in the signed lease"
+    },
+    {
+      "date": "2027-01-08",
+      "text": "Proof of renters insurance due to AMLI",
+      "status": "Covered by the renters insurance task"
+    },
+    {
+      "date": "2027-02-01",
+      "text": "Last Addison rent, prorated for February",
+      "status": "Total depends on the move-out date"
+    },
+    {
+      "date": "2027-02-04",
+      "text": "Addison lease term ends",
+      "status": "Set"
+    },
+    {
+      "date": "2027-02-12",
+      "text": "Move-out date you accepted on Dec 27",
+      "status": "Waiting on the Addison to confirm"
+    },
+    {
+      "date": "2027-02-15",
+      "text": "Move-out date on the notice signed Dec 17",
+      "status": "Stands if Feb 12 isn't confirmed"
+    }
+  ],
+  "sections": [
+    {
+      "title": "Before Jan 8: get the AMLI keys",
+      "note": "AMLI's welcome email says keys depend on finishing these before move-in.",
+      "items": [
+        "Set up Austin Energy electric service at AMLI starting Jan 8, then give AMLI the new account number",
+        "Upload proof of renters insurance to AMLI's insurance portal by Jan 8, with both of you named on the policy",
+        "Pay the prorated January rent in the AMLI resident portal on or before Jan 8",
+        "Book the virtual move-in orientation (30 to 45 minutes; keys aren't handed over during it)",
+        "Register two cars with AMLI's towing company to park behind the gate; the third car uses the retail lot outside the gate",
+        "Decide on internet at AMLI (move AT&T or pick another provider) and book the install for Jan 8 or soon after",
+        "Pick a moving day and book movers or a truck; AMLI doesn't allow PODS or other storage containers, and movers must use a truck"
+      ]
+    },
+    {
+      "title": "Jan 8 to move-out: move in stages",
+      "items": [
+        "Pick up the keys and walk the new unit, with photos of any existing damage",
+        "Move the big furniture on one weekend; Jan 9 to 10 and Jan 16 to 17 are the first two",
+        "Start USPS mail forwarding once you're living at AMLI",
+        "Update your address with work payroll, your bank and cards, the car loan, car insurance, Amazon, Instacart and DoorDash",
+        "Update driver's licenses, vehicle registrations and voter registration for both of you (Texas asks for the license change within 30 days of moving)",
+        "Check the Feb 1 Addison rent that autopay sends, then turn that autopay off after it runs"
+      ]
+    },
+    {
+      "title": "By move-out day at the Addison",
+      "items": [
+        "Sign the updated Notice to Vacate at the leasing office once they confirm Feb 12 (they asked for this on Dec 22)",
+        "Call the office to book the final walk-through and ask how key and fob return works; the Dec 17 Notice to Vacate says skipping the walk-through means accepting their charges",
+        "Clean, then photograph each room once it's empty",
+        "Confirm your forwarding address in writing at move-out; your AMLI address is already on the Dec 17 Notice to Vacate, and the final statement goes there",
+        "Stop Austin Energy service at the Addison on move-out day, not before",
+        "Return the AT&T equipment if you aren't moving that service",
+        "Clear out the carport and hand back any parking tags or remotes",
+        "Hand back both fobs, both mail keys, both amenity bands and the gate remotes; leave the Smart Hub plugged in and the valet trash can behind",
+        "Keep renters insurance covering the Addison until you leave; a policy change starting Jan 8 arrived on Dec 27"
+      ]
+    },
+    {
+      "title": "Avoiding move-out charges",
+      "note": "The Addison lease has no security deposit, so any cleaning or repair charge comes as a bill. Small nail holes are allowed; screw, anchor and mount holes and burns can be charged. Dates assume a Feb 12 move-out; if it stays Feb 15, move the last three steps three days later.",
+      "items": [
+        "By Sun, Jan 3: test the stove cleaning on the worst burn mark, so you know early whether it comes out",
+        "By Fri, Jan 15: ask the office in writing for its move-out cleaning checklist, charge list and wall paint name and sheen, and book the walk-through for move-out day",
+        "By Fri, Jan 15: look in the resident portal for your move-in Inventory and Condition form",
+        "Jan 16 to 24, after the big furniture is out: patch the screw and anchor holes, two thin coats with drying time between",
+        "By Sun, Feb 7: sand the patches and touch up the paint",
+        "Mon to Thu, Feb 8 to 11: deep clean, replace burned-out bulbs and check the smoke alarm batteries work",
+        "Thu, Feb 11: take dated photos and video of every room, wall, closet and the inside of each appliance",
+        "Fri, Feb 12: do the walk-through, hand back every key, fob, remote and band, and get a written receipt",
+        "Mid-March: check the final account statement against your photos"
+      ]
+    },
+    {
+      "title": "Glass stovetop burn marks",
+      "note": "Skip steel wool, scouring pads, abrasive powders and ammonia cleaners, which scratch the glass for good. If a mark doesn't lift after two rounds, photograph it and raise it at the walk-through.",
+      "items": [
+        "Get supplies: baking soda, a razor scraper, glass cooktop cream (Weiman or Cerama Bryte) and microfiber cloths",
+        "Let the cooktop cool fully; never clean it hot",
+        "Spread a baking soda and water paste on the marks, cover with a towel soaked in hot soapy water, wait 15 to 30 minutes, then wipe with a soft sponge",
+        "Lift what's left with the razor scraper at 45 degrees on the damp glass, light pressure, one direction",
+        "Finish with the cooktop cream or Bar Keepers Friend, then rinse and buff dry"
+      ]
+    },
+    {
+      "title": "Wall holes",
+      "note": "Fill small nail holes only if you'll also paint, since bare spackle can show more than the hole. Many holes on one wall usually means painting the whole wall.",
+      "items": [
+        "Get supplies: lightweight spackle, a putty knife, a 150-grit sanding sponge, a mesh patch for big holes, a small brush and matching paint",
+        "Screw and anchor holes: pull or push in the anchor, fill with thin coats of spackle, let each dry about an hour, scrape flush and sand smooth",
+        "Holes bigger than a coin, like a TV mount: cover with a mesh patch, spackle over it, let it dry fully and sand",
+        "Paint: use the office's exact paint name and sheen, dab with a small brush and feather the edges"
+      ]
+    },
+    {
+      "title": "Other things often charged at move-out",
+      "items": [
+        "Inside the fridge, freezer, oven, microwave and dishwasher, plus the range hood and its filter",
+        "Tub, shower, toilet, mirrors and grout",
+        "Floors, baseboards, blinds and carpet stains",
+        "Inside cabinets, drawers and closets",
+        "Patio and carport emptied, and no trash left behind",
+        "Burned-out bulbs and dead smoke alarm batteries"
+      ]
+    }
+  ],
+  "open": [
+    {
+      "text": "Feb 12 move-out and the rate for Feb 5 to 12",
+      "waitsOn": "The Addison leasing office, replying to your Dec 27 email"
+    },
+    {
+      "text": "Moving day and who moves you",
+      "waitsOn": "You and Geoff"
+    },
+    {
+      "text": "Internet provider at AMLI",
+      "waitsOn": "You and Geoff"
+    },
+    {
+      "text": "Move-out inspection and key return at the Addison",
+      "waitsOn": "The Addison leasing office (not asked yet)"
+    },
+    {
+      "text": "Insurance at both addresses during the overlap",
+      "waitsOn": "The renters insurance task"
+    },
+    {
+      "text": "Move-out cleaning checklist, charge list, and wall paint name and sheen",
+      "waitsOn": "The Addison leasing office (not asked yet)"
+    }
+  ]
+};
+
 // Paste a plan saved as JSON: { title, subtitle, dates:[{date,text,status}],
 //   sections:[{title, note, items:[text or {text,who}]}], open:[{text,waitsOn}] }
 function showMovingPaste() {
@@ -1788,24 +1967,7 @@ function showMovingPaste() {
     if (!p || typeof p !== 'object' || !Array.isArray(p.sections)) {
       err.textContent = 'This plan has no checklist sections.'; return;
     }
-    const str = v => (typeof v === 'string' ? v : '').trim();
-    const plan = {
-      title:    str(p.title),
-      subtitle: str(p.subtitle),
-      dates: (Array.isArray(p.dates) ? p.dates : [])
-        .filter(d => d && /^\d{4}-\d{2}-\d{2}$/.test(d.date) && str(d.text))
-        .map(d => ({ id: uid(), date: d.date, text: str(d.text), status: str(d.status) })),
-      sections: p.sections.filter(s => s && str(s.title)).map(s => ({
-        id: uid(), title: str(s.title), note: str(s.note),
-        items: (Array.isArray(s.items) ? s.items : [])
-          .map(i => typeof i === 'string' ? { text: i } : (i || {}))
-          .filter(i => str(i.text))
-          .map(i => ({ id: uid(), text: str(i.text), who: MV_WHO.includes(i.who) ? i.who : 'both', done: false }))
-      })),
-      open: (Array.isArray(p.open) ? p.open : [])
-        .filter(o => o && str(o.text))
-        .map(o => ({ id: uid(), text: str(o.text), waitsOn: str(o.waitsOn), done: false }))
-    };
+    const plan = mvBuildPlan(p);
     S.data.shared.moving = normMoving(plan);
     m.remove();
     saveMoving();
@@ -1842,6 +2004,7 @@ async function loadAll() {
   sh.chores    = ensureArr(sh.chores);
   sh.todos     = ensureArr(sh.todos);
   sh.moving    = normMoving(sh.moving);
+  mvSeedIfEmpty(!!shared);
   if (!sh.mealPlan) sh.mealPlan =
     Object.fromEntries(DAYS.map(d=>[d,{breakfast:'',lunch:'',dinner:''}]));
 
