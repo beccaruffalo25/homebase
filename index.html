@@ -1493,6 +1493,7 @@ function normMoving(m) {
   m = (m && typeof m === 'object' && !Array.isArray(m)) ? m : {};
   m.dates    = ensureArr(m.dates).filter(Boolean);
   m.open     = ensureArr(m.open).filter(Boolean);
+  m.applied  = ensureArr(m.applied);
   m.sections = ensureArr(m.sections).filter(Boolean)
                  .map(s => Object.assign(s, { items: ensureArr(s.items).filter(Boolean) }));
   return m;
@@ -1938,6 +1939,56 @@ const MOVING_SEED = {
   ]
 };
 
+// One-time updates to a saved plan. Each runs once on load, then its id
+// goes in m.applied so it never runs again. Matches items by their start.
+const MOVING_UPDATES = [
+  { id: 'amli-portal-2026-12-29', run(m) {
+    // AMLI's portal move-in checklist as of Dec 29
+    const sec    = t => m.sections.find(s => s.title.startsWith(t));
+    const before = sec('Before Jan 8') || m.sections[0];
+    const during = sec('Jan 8 to move-out') || before;
+    const find   = p => m.sections.flatMap(s => s.items).find(i => i.text.startsWith(p));
+    const retext = (p, text) => { const i = find(p); if (i) i.text = text; };
+    const mark   = p => { const i = find(p); if (i) i.done = true; };
+    const add    = (s, text, done, after) => {
+      if (!s || m.sections.some(x => x.items.some(i => i.text === text))) return;
+      const item = { id: uid(), text, who: 'both', done };
+      const at = after ? s.items.findIndex(i => i.text.startsWith(after)) : -1;
+      if (at >= 0) s.items.splice(at + 1, 0, item); else s.items.push(item);
+    };
+    mark('Set up Austin Energy electric service at AMLI');
+    mark('Start USPS mail forwarding');
+    retext('Upload proof of renters insurance to AMLI',
+      "Upload proof of renters insurance to AMLI's insurance portal by Jan 8, with both of you named and $300,000 personal liability coverage");
+    retext('Pay the prorated January rent in the AMLI',
+      'Pay the amount due at move-in in the AMLI portal on or before Jan 8');
+    retext('Book the virtual move-in orientation',
+      "Schedule the in-person or virtual move-in orientation (30 to 45 minutes; keys aren't handed over during it)");
+    add(during, 'Complete the move-in inspection in the AMLI portal (My Apartment > Inspections); it opens 24 hours before the lease starts', false, 'Pick up the keys');
+    add(before, 'Optional: upload pet photos, vaccination records and ESA documents in the AMLI portal, if any apply', false);
+    add(before, 'Pay the AMLI deposit', true);
+    add(before, 'Set up rent autopay in the AMLI portal (Payments > AutoPayments)', true);
+    add(before, 'Enter your vehicle info in the AMLI portal (My Apartment > Vehicles)', true);
+    add(before, 'Review the orientation documents and watch the apartment and community videos in the AMLI portal', true);
+    add(before, 'Opt in to AMLI text notifications', true);
+    add(before, 'Download the DOOR.com app and register with the email you applied with', true);
+    add(before, 'Look through the community clubs, classifieds and events in the AMLI portal', true);
+  } }
+];
+function mvApplyUpdates(fromDb) {
+  const m = S.data.shared.moving;
+  if (!fromDb || !m.sections.length) return;
+  m.applied = ensureArr(m.applied);
+  let changed = false;
+  for (const u of MOVING_UPDATES) {
+    if (m.applied.includes(u.id)) continue;
+    try { u.run(m); } catch (e) { console.error('moving update', u.id, e); continue; }
+    m.applied.push(u.id); changed = true;
+  }
+  if (changed) fbSet('shared/moving', m);
+}
+
+
 // Paste a plan saved as JSON: { title, subtitle, dates:[{date,text,status}],
 //   sections:[{title, note, items:[text or {text,who}]}], open:[{text,waitsOn}] }
 function showMovingPaste() {
@@ -2005,6 +2056,7 @@ async function loadAll() {
   sh.todos     = ensureArr(sh.todos);
   sh.moving    = normMoving(sh.moving);
   mvSeedIfEmpty(!!shared);
+  mvApplyUpdates(!!shared);
   if (!sh.mealPlan) sh.mealPlan =
     Object.fromEntries(DAYS.map(d=>[d,{breakfast:'',lunch:'',dinner:''}]));
 
