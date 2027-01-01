@@ -540,6 +540,32 @@
       .x-btn { opacity: 1; }
     }
 
+    /* ── GOALS ────────────────────────────────────────────── */
+    :root { --goal: #af52de; --goal-bg: rgba(175,82,222,0.10); }
+    .tab-btn[data-t="goals"].on { color: var(--goal); }
+    .shared-ttl span.gl-accent { color: var(--goal); }
+    .gl-check.on { background: var(--goal); border-color: var(--goal); }
+    .gl-sub  { font-size: 12px; color: var(--sub); margin-top: 2px; }
+    .gl-meta { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+    .gl-sec-ttl { font-size: 20px; font-weight: 700; letter-spacing: -0.4px; margin: 8px 0 12px; }
+    .gl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .gl-lbl  { font-size: 11px; font-weight: 600; color: var(--ter); text-transform: uppercase; letter-spacing: 0.3px; margin-bottom: 4px; }
+    .gl-goal { font-size: 15px; font-weight: 500; padding: 2px 0; }
+    .gl-look { display: grid; grid-template-columns: 150px 1fr 1fr; gap: 0 16px; }
+    .gl-look-h { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px; padding-bottom: 6px; }
+    .gl-look-q { font-size: 13px; font-weight: 600; color: var(--sub); padding: 9px 0; border-top: 1px solid var(--border); }
+    .gl-look-a { font-size: 14px; padding: 9px 0; border-top: 1px solid var(--border); line-height: 1.35; }
+    .gl-look-who { display: none; }
+    @media (max-width: 768px) {
+      .gl-grid { grid-template-columns: 1fr; }
+      .gl-look { grid-template-columns: 1fr; }
+      .gl-look-h { display: none; }
+      .gl-look-q { padding-bottom: 2px; }
+      .gl-look-a { border-top: none; padding: 3px 0; }
+      .gl-look-who { display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase; min-width: 52px; }
+      .gl-meta { flex-direction: column; align-items: flex-end; gap: 3px; }
+    }
+
     /* ── UTIL ─────────────────────────────────────────────── */
     .flex-b { display: flex; justify-content: space-between; align-items: center; }
     .mt8  { margin-top: 8px; }
@@ -580,6 +606,7 @@
     <button class="tab-btn"    data-t="geoff">Geoff</button>
     <button class="tab-btn"    data-t="shared">Shared</button>
     <button class="tab-btn"    data-t="moving">Moving</button>
+    <button class="tab-btn"    data-t="goals">Goals</button>
   </nav>
   <div id="clock"></div>
 </header>
@@ -590,6 +617,7 @@
   <div id="pane-geoff"  class="pane"></div>
   <div id="pane-shared" class="pane"></div>
   <div id="pane-moving" class="pane"></div>
+  <div id="pane-goals"  class="pane"></div>
 </main>
 
 <script>
@@ -2027,6 +2055,207 @@ function showMovingPaste() {
 }
 
 // ═══════════════════════════════════════════════
+//  GOALS
+//  Becca & Geoff's goals meeting notes. Data lives at shared/goals,
+//  so the shared rules cover it. GOALS_SEED loads into the database the
+//  first time the page finds nothing saved; after that the database rules,
+//  so checked boxes stay.
+// ═══════════════════════════════════════════════
+const GL_LIST = ['lookback','areas','priorities','checkins'];
+function normGoals(g) {
+  g = (g && typeof g === 'object' && !Array.isArray(g)) ? g : {};
+  for (const k of GL_LIST) g[k] = ensureArr(g[k]).filter(Boolean);
+  g.areas = g.areas.map(a => Object.assign(a, {
+    goals: ensureArr(a.goals).filter(Boolean),
+    steps: ensureArr(a.steps).filter(Boolean)
+  }));
+  return g;
+}
+const gl = () => S.data.shared.goals;
+function saveGoals() { fbSet('shared/goals', gl()); renderGoals(); }
+function glWhoCls(w) {
+  const s = String(w || '').toLowerCase();
+  return s.startsWith('b') && s !== 'both' ? 'becca' : s === 'both' ? 'both' : s.startsWith('g') ? 'geoff' : 'both';
+}
+function glFindStep(aid, id) { return gl().areas.find(a => a.id===aid)?.steps.find(s => s.id===id); }
+
+function renderGoals() {
+  const pane = document.getElementById('pane-goals');
+  if (!pane || !S.data.shared) return;
+  const g = gl();
+  const head = `
+    <div class="shared-hdr">
+      <div class="shared-ttl"><span class="gl-accent">${esc(g.title || '2027 Goals')}</span> 🎯</div>
+      <div class="dateline">${g.subtitle ? esc(g.subtitle) : fmtDate()}</div>
+    </div>`;
+
+  if (!g.areas.length && !g.priorities.length && !g.lookback.length) {
+    pane.innerHTML = head + `<div class="card"><div class="empty"><div class="empty-icon">🎯</div>No goals saved yet</div></div>`;
+    return;
+  }
+
+  // progress across Q1 priorities, first steps and check-ins
+  const all   = [...g.priorities, ...g.areas.flatMap(a => a.steps), ...g.checkins];
+  const done  = all.filter(i => i.done).length;
+  const total = all.length;
+  const pct   = total ? Math.round(done/total*100) : 0;
+  const pDone = g.priorities.filter(p => p.done).length;
+  const sAll  = g.areas.flatMap(a => a.steps), sDone = sAll.filter(s => s.done).length;
+  const cDone = g.checkins.filter(c => c.done).length;
+  const bd = (lbl, d, t) => `<div class="bd-item">
+      <div class="bd-bar"><div class="bd-fill" style="width:${t?Math.round(d/t*100):0}%;background:var(--goal)"></div></div>
+      <span>${lbl} ${d}/${t}</span></div>`;
+  const fillA = pct===100 ? '#34c759' : '#af52de';
+  const fillB = pct===100 ? '#30d158' : '#5e5ce6';
+  const progHTML = `
+    <div class="card progress-card">
+      <div class="progress-top">
+        <div>
+          <div class="progress-label">Q1 Progress</div>
+          <div class="progress-status">${pct===100 ? 'Q1 done 🎉' : `${total-done} left to check off`}</div>
+        </div>
+        <div class="progress-pct" style="color:${pct===100?'#30d158':'var(--goal)'}">${pct}%</div>
+      </div>
+      <div class="big-bar">
+        <div class="big-fill" style="width:${pct}%;--fill-a:${fillA};--fill-b:${fillB}"></div>
+      </div>
+      <div class="breakdown">
+        ${bd('Q1 priorities', pDone, g.priorities.length)}
+        ${bd('First steps', sDone, sAll.length)}
+        ${bd('Check-ins', cDone, g.checkins.length)}
+      </div>
+    </div>`;
+
+  const prioHTML = g.priorities.map(p => `
+      <div class="todo-row">
+        <button class="td-check gl-check ${p.done?'on':''}" data-act="gl-prio-toggle" data-id="${p.id}"></button>
+        <div style="flex:1;min-width:0">
+          <div class="td-txt ${p.done?'done':''}">${esc(p.text)}</div>
+          ${p.doneLooks ? `<div class="gl-sub">Done looks like: ${esc(p.doneLooks)}</div>` : ''}
+        </div>
+        <div class="gl-meta">
+          ${p.owner ? `<span class="assignee-pill pill-${glWhoCls(p.owner)}">${esc(p.owner)}</span>` : ''}
+          ${p.due ? `<span class="badge">${esc(p.due)}</span>` : ''}
+        </div>
+      </div>`).join('');
+
+  const checkHTML = g.checkins.map(c => `
+      <div class="todo-row">
+        <button class="td-check gl-check ${c.done?'on':''}" data-act="gl-check-toggle" data-id="${c.id}"></button>
+        <span class="td-txt ${c.done?'done':''}">${esc(c.text)}</span>
+      </div>`).join('');
+
+  const areasHTML = g.areas.map(a => {
+    const d = a.steps.filter(s => s.done).length;
+    return `
+      <div class="card gl-area">
+        <div class="card-hdr">
+          <span class="card-ttl">${esc(a.area)}</span>
+          <div style="display:flex;gap:6px;align-items:center">
+            ${a.who ? `<span class="assignee-pill pill-${glWhoCls(a.who)}">${esc(a.who)}</span>` : ''}
+            ${a.steps.length ? `<span class="badge">${d}/${a.steps.length}</span>` : ''}
+          </div>
+        </div>
+        <div class="gl-lbl">2027 goal</div>
+        ${a.goals.map(t => `<div class="gl-goal">${esc(t)}</div>`).join('')}
+        ${a.steps.length ? `<div class="gl-lbl" style="margin-top:10px">First step in Q1</div>` : ''}
+        ${a.steps.map(s => `
+          <div class="todo-row">
+            <button class="td-check gl-check ${s.done?'on':''}" data-act="gl-step-toggle" data-aid="${a.id}" data-id="${s.id}"></button>
+            <span class="td-txt ${s.done?'done':''}">${esc(s.text)}</span>
+          </div>`).join('')}
+      </div>`;
+  }).join('');
+
+  const lookHTML = g.lookback.length ? `
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-hdr"><span class="card-ttl">🔁 Look Back at 2026</span></div>
+      <div class="gl-look">
+        <div class="gl-look-h"></div>
+        <div class="gl-look-h" style="color:var(--becca)">Becca</div>
+        <div class="gl-look-h" style="color:var(--geoff)">Geoff</div>
+        ${g.lookback.map(r => `
+          <div class="gl-look-q">${esc(r.q)}</div>
+          <div class="gl-look-a"><span class="gl-look-who" style="color:var(--becca)">Becca</span>${esc(r.becca || '')}</div>
+          <div class="gl-look-a"><span class="gl-look-who" style="color:var(--geoff)">Geoff</span>${esc(r.geoff || '')}</div>`).join('')}
+      </div>
+    </div>` : '';
+
+  pane.innerHTML = head + progHTML + `
+    <div class="g2">
+      <div class="card">
+        <div class="card-hdr"><span class="card-ttl">🚩 Q1 Priorities</span><span class="badge">Jan to Mar</span></div>
+        ${prioHTML || '<div class="empty">No priorities yet</div>'}
+      </div>
+      <div class="card">
+        <div class="card-hdr"><span class="card-ttl">📆 Check-ins</span></div>
+        ${checkHTML || '<div class="empty">No check-ins yet</div>'}
+      </div>
+    </div>
+    <div class="gl-sec-ttl">2027 Goals by Area</div>
+    <div class="gl-grid">${areasHTML}</div>
+    ${lookHTML}`;
+}
+
+function glToggle(item) { if (item) { item.done = !item.done; saveGoals(); } }
+
+function glBuild(p) {
+  const str = v => (typeof v === 'string' ? v : '').trim();
+  const arr = v => Array.isArray(v) ? v : [];
+  return {
+    title: str(p.title), subtitle: str(p.subtitle),
+    lookback: arr(p.lookback).map(r => ({ q: str(r.q), becca: str(r.becca), geoff: str(r.geoff) })),
+    areas: arr(p.areas).map(a => ({
+      id: uid(), area: str(a.area), who: str(a.who),
+      goals: arr(a.goals).map(str).filter(Boolean),
+      steps: arr(a.steps).map(str).filter(Boolean).map(text => ({ id: uid(), text, done: false }))
+    })),
+    priorities: arr(p.priorities).map(x => ({
+      id: uid(), text: str(x.text), doneLooks: str(x.doneLooks), owner: str(x.owner), due: str(x.due), done: false
+    })),
+    checkins: arr(p.checkins).map(str).filter(Boolean).map(text => ({ id: uid(), text, done: false }))
+  };
+}
+
+// Loads the meeting notes once, the first time the page finds none saved
+function glSeedIfEmpty(fromDb) {
+  const g = S.data.shared.goals;
+  if (!fromDb || g.seeded || g.areas.length || g.priorities.length || g.lookback.length) return;
+  S.data.shared.goals = normGoals(Object.assign(glBuild(GOALS_SEED), { seeded: true }));
+  fbSet('shared/goals', S.data.shared.goals);
+}
+
+// From Becca & Geoff's Q1 2027 Goals Meeting notes (Jan 1, 2027), as written
+const GOALS_SEED = {
+  title: '2027 Goals',
+  subtitle: 'Becca & Geoff · Q1 2027 Goals Meeting · Jan 1, 2027',
+  lookback: [
+    { q: 'Biggest win',      becca: 'Living with Geoff, starting my blog, and going to the gym', geoff: 'Graduating & Moving to Austin' },
+    { q: 'Hardest part',     becca: 'Navigating how to succeed at work & long distance',        geoff: 'Looking for a job & family drama' },
+    { q: 'Keep doing',       becca: 'Keep communicating well & staying active',                  geoff: 'Stay organized, being good partner' },
+    { q: 'Change this year', becca: 'Being more organized & taking time to relax',               geoff: 'jim' }
+  ],
+  areas: [
+    { area: 'Wedding',           goals: ['Get engaged'],              steps: ['ring'],                          who: 'gef' },
+    { area: 'Home and pets',     goals: ['Move & get settled'],       steps: ['Literally move next week lol'],  who: 'both' },
+    { area: 'Money',             goals: ['Save for goals & invest'],  steps: ['Pay moving costs', 'Open Roth IRA'], who: 'both' },
+    { area: 'Career',            goals: ['Get hired fulltime', 'Get promotion & switch teams'],
+                                 steps: ['Finish training', 'Discuss accomplishments & goals with Justin', 'Network with SDM managers'], who: 'both' },
+    { area: 'Health and fitness', goals: ['Go jim 3 a wk'],           steps: ['Go one a week'],                 who: 'geoff' },
+    { area: 'Travel and fun',    goals: ['Visit 2 countries outside the US'], steps: ['Start planning and booking flights'], who: 'both' },
+    { area: 'Side projects and hobbies', goals: ['Make car friends and go to car meets', 'Post 1x/month on blog'],
+                                 steps: ['Go to car meet', 'Post Oregon article'], who: 'both' },
+    { area: 'Us',                goals: ['1 date/wk'],                steps: ['Go to Ramen del barrio'],        who: 'both' }
+  ],
+  priorities: [
+    { text: 'Move',                    doneLooks: 'Move into AMLI & out of Addison',   owner: 'Both', due: 'Feb 4th' },
+    { text: 'Make plans for travel',   doneLooks: 'Destinations decided/flights booked', owner: 'Both', due: 'Mid Feb' },
+    { text: 'Make plans for visitors', doneLooks: 'Denis, Sarah, Curt',                owner: 'Both', due: 'End of Jan' }
+  ],
+  checkins: ['Book a February check-in', 'Book a March check-in', 'Set the date for our Q2 meeting']
+};
+
+// ═══════════════════════════════════════════════
 //  INIT
 // ═══════════════════════════════════════════════
 async function loadAll() {
@@ -2057,6 +2286,8 @@ async function loadAll() {
   sh.moving    = normMoving(sh.moving);
   mvSeedIfEmpty(!!shared);
   mvApplyUpdates(!!shared);
+  sh.goals     = normGoals(sh.goals);
+  glSeedIfEmpty(!!shared);
   if (!sh.mealPlan) sh.mealPlan =
     Object.fromEntries(DAYS.map(d=>[d,{breakfast:'',lunch:'',dinner:''}]));
 
@@ -2064,6 +2295,7 @@ async function loadAll() {
   try { renderPerson('geoff'); } catch(e) { console.error('render geoff', e); }
   try { renderShared();        } catch(e) { console.error('render shared', e); }
   try { renderMoving();        } catch(e) { console.error('render moving', e); }
+  try { renderGoals();         } catch(e) { console.error('render goals', e); }
   startClock();
 }
 
@@ -2168,6 +2400,16 @@ function setupGlobalListeners() {
     if (act==='mv-open-clear')  mvClearOpen();
   });
 
+  // ── goals pane click delegation (ONE listener, never re-added) ──────────
+  document.getElementById('pane-goals').addEventListener('click', e => {
+    const el  = e.target.closest('[data-act]');
+    if (!el) return;
+    const act = el.dataset.act, id = el.dataset.id;
+    if (act==='gl-prio-toggle')  glToggle(gl().priorities.find(x => x.id===id));
+    if (act==='gl-check-toggle') glToggle(gl().checkins.find(x => x.id===id));
+    if (act==='gl-step-toggle')  glToggle(glFindStep(el.dataset.aid, id));
+  });
+
   // ── auto-refresh every 45s ───────────────────
   setInterval(async () => {
     const [b, g, sh] = await Promise.all([fbGet('becca'), fbGet('geoff'), fbGet('shared')]);
@@ -2187,6 +2429,7 @@ function setupGlobalListeners() {
       sh.chores    = ensureArr(sh.chores);
       sh.todos     = ensureArr(sh.todos);
       sh.moving    = normMoving(sh.moving);
+      sh.goals     = normGoals(sh.goals);
       if (!sh.mealPlan) sh.mealPlan =
         Object.fromEntries(DAYS.map(d=>[d,{breakfast:'',lunch:'',dinner:''}]));
       S.data.shared = sh;
@@ -2195,6 +2438,7 @@ function setupGlobalListeners() {
     try { renderPerson('geoff'); } catch{}
     try { renderShared();        } catch{}
     try { renderMoving();        } catch{}
+    try { renderGoals();         } catch{}
   }, 45000);
 }
 
@@ -2208,6 +2452,7 @@ async function init() {
     try { renderPerson('geoff'); } catch{}
     try { renderShared();        } catch{}
     try { renderMoving();        } catch{}
+    try { renderGoals();         } catch{}
     startClock();
   } finally {
     document.getElementById('loading').classList.add('gone');
